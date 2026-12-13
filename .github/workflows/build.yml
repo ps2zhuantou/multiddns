@@ -1,0 +1,84 @@
+name: Build luci-app-multiddns
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: OpenWrt ${{ matrix.release }} (${{ matrix.ext }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # luci-app-multiddns is architecture independent (PKGARCH=all),
+          # so one SDK per release is enough.
+          - release: "24.10"
+            sdk: x86_64-openwrt-24.10
+            ext: ipk
+          - release: "25.12"
+            sdk: x86_64-openwrt-25.12
+            ext: apk
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make scripts executable
+        run: |
+          chmod +x luci-app-multiddns/root/usr/bin/multiddns \
+                   luci-app-multiddns/root/etc/init.d/multiddns \
+                   luci-app-multiddns/root/etc/hotplug.d/iface/90-multiddns
+
+      - name: Sanity check shell scripts
+        run: |
+          sh -n luci-app-multiddns/root/usr/bin/multiddns
+          sh -n luci-app-multiddns/root/etc/hotplug.d/iface/90-multiddns
+          python3 -m json.tool luci-app-multiddns/root/usr/share/luci/menu.d/luci-app-multiddns.json >/dev/null
+          python3 -m json.tool luci-app-multiddns/root/usr/share/rpcd/acl.d/luci-app-multiddns.json >/dev/null
+
+      - name: Build with OpenWrt SDK
+        uses: openwrt/gh-action-sdk@main
+        env:
+          ARCH: ${{ matrix.sdk }}
+          FEEDNAME: multiddns
+          NO_REFRESH_CHECK: true
+          NO_SHFMT_CHECK: true
+          V: s
+
+      - name: Collect packages
+        run: |
+          mkdir -p out
+          find bin -type f \( -name 'luci-app-multiddns*' -o -name 'luci-i18n-multiddns*' \) \
+               \( -name '*.ipk' -o -name '*.apk' \) | while read -r f; do
+            b=$(basename "$f")
+            cp -v "$f" "out/${b%.*}_openwrt-${{ matrix.release }}.${b##*.}"
+          done
+          ls -l out
+          test -n "$(ls out)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: luci-app-multiddns-openwrt-${{ matrix.release }}
+          path: out/*
+
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
