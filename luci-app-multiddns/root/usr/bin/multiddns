@@ -1,0 +1,616 @@
+#!/bin/sh
+# multiddns - multi-provider dynamic DNS updater for OpenWrt
+#
+# Providers: dynv6, duckdns, cloudflare, dyndns2 (No-IP, DynDNS ...), custom URL
+#
+# Usage:
+#   multiddns run [--force] [SECTION]   run all (or one) enabled job once, ignoring intervals
+#   multiddns daemon                    scheduler loop (started by procd)
+#   multiddns trigger                   ask the daemon to check every job now
+#   multiddns status                    print job status as JSON
+
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+
+CONFIG=multiddns
+STATE_DIR=/var/run/multiddns
+LOCK_DIR=$STATE_DIR/lock
+PID_FILE=$STATE_DIR/daemon.pid
+UA="luci-app-multiddns/2.0"
+DEFAULT_V4_URLS="https://ip.3322.net https://api.ipify.org https://ipv4.icanhazip.com"
+DEFAULT_V6_URLS="https://api6.ipify.org https://ipv6.icanhazip.com"
+TICK=30
+
+FORCE=0
+ONLY=""
+FAILED=0
+DUE_CHECK=0
+KOPT=""
+RESULT=""
+RMSG=""
+
+############################ helpers ############################
+
+say() {
+	echo "$(date '+%F %T') $*"
+}
+
+log() {
+	say "$*"
+	logger -t multiddns -p daemon.notice "$*"
+}
+
+is_ipv4() {
+	echo "$1" | awk -F. '
+		NF != 4 { exit 1 }
+		{
+			for (i = 1; i <= 4; i++)
+				if ($i !~ /^[0-9]+$/ || length($i) > 3 || $i + 0 > 255) exit 1
+		}'
+}
+
+# reject private, CGNAT, loopback, link-local, multicast/reserved
+is_public_ipv4() {
+	local a b
+	a=${1%%.*}
+	b=${1#*.}
+	b=${b%%.*}
+	case "$a" in
+	0 | 10 | 127) return 1 ;;
+	100) [ "$b" -ge 64 ] && [ "$b" -le 127 ] && return 1 ;;
+	169) [ "$b" = 254 ] && return 1 ;;
+	172) [ "$b" -ge 16 ] && [ "$b" -le 31 ] && return 1 ;;
+	192) [ "$b" = 168 ] && return 1 ;;
+	22[4-9] | 2[3-5][0-9]) return 1 ;;
+	esac
+	return 0
+}
+
+# only global unicast 2000::/3 (excludes fe80::/10, fc00::/7 ULA, ::1 ...)
+is_global_ipv6() {
+	case "$1" in
+	"" | *[!0-9a-fA-F:]*) return 1 ;;
+	2*:* | 3*:*) return 0 ;;
+	esac
+	return 1
+}
+
+############################ IP discovery ############################
+# Every get function prints the address (or nothing on failure).
+
+# $1 family(4|6) $2 logical interface name
+ip_from_iface() {
+	local fam="$1" iface="$2" out i=1 addr pref
+	out=$(ubus call "network.interface.$iface" status 2>/dev/null) || return 1
+	json_load "$out" || return 1
+	if [ "$fam" = 6 ]; then
+		json_select "ipv6-address" || return 1
+	else
+		json_select "ipv4-address" || return 1
+	fi
+	while json_is_a "$i" object; do
+		addr=""
+		pref=""
+		json_select "$i"
+		json_get_var addr address
+		json_get_var pref preferred
+		json_select ..
+		i=$((i + 1))
+		[ "$pref" = 0 ] && continue # deprecated
+		if [ "$fam" = 6 ]; then
+			is_global_ipv6 "$addr" || continue
+		else
+			is_ipv4 "$addr" && is_public_ipv4 "$addr" || continue
+		fi
+		echo "$addr"
+		return 0
+	done
+	return 1
+}
+
+# $1 family(4|6) $2 device (empty = any device)
+ip_from_dev() {
+	local fam="$1" dev="$2"
+	if [ -n "$dev" ]; then
+		set -- -"$fam" -o addr show dev "$dev" scope global
+	else
+		set -- -"$fam" -o addr show scope global
+	fi
+	ip "$@" 2>/dev/null |
+		awk '!/deprecated|temporary|tentative|dadfailed/ { split($4, a, "/"); print a[1] }' |
+		while read -r a; do
+			if [ "$fam" = 6 ]; then
+				is_global_ipv6 "$a" || continue
+			else
+				is_ipv4 "$a" && is_public_ipv4 "$a" || continue
+			fi
+			echo "$a"
+			break
+		done
+}
+
+# $1 family(4|6) $2 insecure(0|1) $3.. urls
+ip_from_urls() {
+	local fam="$1" ins="$2" u r kopt=""
+	shift 2
+	[ "$ins" = 1 ] && kopt="-k"
+	for u in "$@"; do
+		r=$(curl $kopt "-$fam" -s -m 15 --connect-timeout 8 --retry 2 --retry-delay 2 \
+			-A "$UA" -- "$u" 2>/dev/null | head -n 1 | tr -d ' \t\r\n')
+		if [ "$fam" = 6 ]; then
+			is_global_ipv6 "$r" || continue
+		else
+			is_ipv4 "$r" && is_public_ipv4 "$r" || continue
+		fi
+		echo "$r"
+		return 0
+	done
+	return 1
+}
+
+# $1 family $2 source $3 interface $4 device $5 url $6 insecure
+get_ip() {
+	local fam="$1" src="$2" iface="$3" dev="$4" url="$5" ins="$6" addr="" urls
+
+	if [ -z "$iface" ]; then
+		[ "$fam" = 6 ] && iface=wan6 || iface=wan
+	fi
+	if [ -n "$url" ]; then
+		urls="$url"
+	elif [ "$fam" = 6 ]; then
+		urls="$DEFAULT_V6_URLS"
+	else
+		urls="$DEFAULT_V4_URLS"
+	fi
+
+	case "$src" in
+	interface)
+		addr=$(ip_from_iface "$fam" "$iface")
+		;;
+	device)
+		addr=$(ip_from_dev "$fam" "$dev")
+		;;
+	url)
+		addr=$(ip_from_urls "$fam" "$ins" $urls)
+		;;
+	*) # auto
+		if [ "$fam" = 6 ]; then
+			addr=$(ip_from_iface 6 wan6)
+			[ -n "$addr" ] || addr=$(ip_from_iface 6 wan)
+			[ -n "$addr" ] || addr=$(ip_from_dev 6 "")
+			[ -n "$addr" ] || addr=$(ip_from_urls 6 "$ins" $urls)
+		else
+			addr=$(ip_from_iface 4 wan)
+			[ -n "$addr" ] || addr=$(ip_from_urls 4 "$ins" $urls)
+		fi
+		;;
+	esac
+	echo "$addr"
+}
+
+############################ state ############################
+
+# $1 section $2 result(ok|unchanged|error) $3 ip $4 message
+set_status() {
+	mkdir -p "$STATE_DIR"
+	printf '%s\n%s\n%s\n%s\n' "$(date +%s)" "$2" "$3" "$4" >"$STATE_DIR/$1.status"
+}
+
+# $1 section $2 seconds until the next check
+sched() {
+	echo $(($(date +%s) + $2)) >"$STATE_DIR/$1.next"
+}
+
+# $1 section $2 message [$3 ip]
+fail() {
+	FAILED=1
+	set_status "$1" error "$3" "$2"
+	log "[$1] $2"
+}
+
+lock() {
+	local i=0 pid
+	mkdir -p "$STATE_DIR"
+	while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+		pid=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+		if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+			rm -rf "$LOCK_DIR" # stale lock
+			continue
+		fi
+		i=$((i + 1))
+		[ "$i" -ge 30 ] && return 1
+		sleep 1
+	done
+	echo $$ >"$LOCK_DIR/pid"
+}
+
+unlock() {
+	rm -rf "$LOCK_DIR"
+}
+
+daemon_running() {
+	local pid
+	[ -f "$PID_FILE" ] || return 1
+	pid=$(cat "$PID_FILE" 2>/dev/null)
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+############################ providers ############################
+# Providers read these variables from run_job (ash locals are dynamically scoped):
+#   J_DOMAIN J_TOKEN J_USER J_PASS J_SERVER J_CFZONE J_CUSTOM J_REGEX ADDR FAM
+# and report through RESULT (ok|unchanged|error) and RMSG.
+# Secrets are always handed to curl through stdin (-K -), never via argv.
+
+# stdin: curl config; extra curl options as arguments
+http_cfg() {
+	curl -K - $KOPT -sS -m 20 --connect-timeout 8 --retry 2 --retry-delay 2 -A "$UA" "$@" 2>&1
+}
+
+# escape for a curl config file string
+esc() {
+	printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+# $1 text $2 key $3 value : literal replace-all
+subst() {
+	S="$1" K="$2" V="$3" awk 'BEGIN {
+		s = ENVIRON["S"]; k = ENVIRON["K"]; v = ENVIRON["V"]; o = ""
+		while ((i = index(s, k)) > 0) { o = o substr(s, 1, i - 1) v; s = substr(s, i + length(k)) }
+		print o s }'
+}
+
+upd_dynv6() {
+	local resp p=ipv$FAM
+	resp=$(printf 'url = "https://dynv6.com/api/update?zone=%s&token=%s&%s=%s"\n' \
+		"$J_DOMAIN" "$J_TOKEN" "$p" "$ADDR" | http_cfg)
+	case "$resp" in
+	*"addresses updated"*) RESULT=ok RMSG="updated" ;;
+	*"addresses unchanged"*) RESULT=unchanged RMSG="server reports address unchanged" ;;
+	*) RESULT=error RMSG="$resp" ;;
+	esac
+}
+
+upd_duckdns() {
+	local resp q sub="${J_DOMAIN%.duckdns.org}"
+	if [ "$FAM" = 6 ]; then q="ipv6=$ADDR"; else q="ip=$ADDR"; fi
+	resp=$(printf 'url = "https://www.duckdns.org/update?domains=%s&token=%s&%s&verbose=true"\n' \
+		"$sub" "$J_TOKEN" "$q" | http_cfg)
+	case "$(printf '%s' "$resp" | head -n 1)" in
+	OK)
+		case "$resp" in
+		*NOCHANGE*) RESULT=unchanged RMSG="server reports address unchanged" ;;
+		*) RESULT=ok RMSG="updated" ;;
+		esac
+		;;
+	*) RESULT=error RMSG="${resp:-no response} (check domain and token)" ;;
+	esac
+}
+
+# $1 method $2 api path [$3 json body]
+cf_api() {
+	{
+		printf 'url = "https://api.cloudflare.com/client/v4%s"\n' "$2"
+		printf 'request = "%s"\n' "$1"
+		printf 'header = "Authorization: Bearer %s"\n' "$J_TOKEN"
+		echo 'header = "Content-Type: application/json"'
+		[ -n "$3" ] && printf 'data = "%s"\n' "$(esc "$3")"
+	} | http_cfg
+}
+
+upd_cloudflare() {
+	local zone="$J_CFZONE" type=A r zid rid cur emsg
+	[ "$FAM" = 6 ] && type=AAAA
+	[ -n "$zone" ] || zone=$(echo "$J_DOMAIN" | awk -F. 'NF >= 2 { print $(NF-1) "." $NF }')
+
+	r=$(cf_api GET "/zones?name=$zone")
+	zid=$(echo "$r" | jsonfilter -e '@.result[0].id' 2>/dev/null)
+	if [ -z "$zid" ]; then
+		emsg=$(echo "$r" | jsonfilter -e '@.errors[0].message' 2>/dev/null)
+		RESULT=error RMSG="zone '$zone' not found: ${emsg:-$(echo "$r" | cut -c1-120)}"
+		return
+	fi
+
+	r=$(cf_api GET "/zones/$zid/dns_records?type=$type&name=$J_DOMAIN")
+	rid=$(echo "$r" | jsonfilter -e '@.result[0].id' 2>/dev/null)
+	cur=$(echo "$r" | jsonfilter -e '@.result[0].content' 2>/dev/null)
+
+	if [ -n "$rid" ] && [ "$cur" = "$ADDR" ]; then
+		RESULT=unchanged RMSG="record already up to date"
+		return
+	fi
+	if [ -n "$rid" ]; then
+		r=$(cf_api PATCH "/zones/$zid/dns_records/$rid" "{\"content\":\"$ADDR\"}")
+	else
+		r=$(cf_api POST "/zones/$zid/dns_records" \
+			"{\"type\":\"$type\",\"name\":\"$J_DOMAIN\",\"content\":\"$ADDR\",\"ttl\":1,\"proxied\":false}")
+	fi
+	if [ "$(echo "$r" | jsonfilter -e '@.success' 2>/dev/null)" = "true" ]; then
+		RESULT=ok RMSG="updated"
+		[ -n "$rid" ] || RMSG="record created"
+	else
+		emsg=$(echo "$r" | jsonfilter -e '@.errors[0].message' 2>/dev/null)
+		RESULT=error RMSG="${emsg:-$(echo "$r" | cut -c1-120)}"
+	fi
+}
+
+# dyndns2 protocol: No-IP (dynupdate.no-ip.com), DynDNS (members.dyndns.org), ...
+upd_dyndns2() {
+	local resp host="${J_SERVER:-members.dyndns.org}"
+	resp=$({
+		printf 'url = "https://%s/nic/update?hostname=%s&myip=%s"\n' "$host" "$J_DOMAIN" "$ADDR"
+		printf 'user = "%s:%s"\n' "$(esc "$J_USER")" "$(esc "$J_PASS")"
+	} | http_cfg)
+	case "$resp" in
+	good*) RESULT=ok RMSG="updated" ;;
+	nochg*) RESULT=unchanged RMSG="server reports address unchanged" ;;
+	*) RESULT=error RMSG="${resp:-no response}" ;;
+	esac
+}
+
+# generic URL with placeholders [IP] [DOMAIN] [USERNAME] [PASSWORD] [TOKEN]
+upd_custom() {
+	local url="$J_CUSTOM" out code body
+	url=$(subst "$url" "[IP]" "$ADDR")
+	url=$(subst "$url" "[DOMAIN]" "$J_DOMAIN")
+	url=$(subst "$url" "[USERNAME]" "$J_USER")
+	url=$(subst "$url" "[PASSWORD]" "$J_PASS")
+	url=$(subst "$url" "[TOKEN]" "$J_TOKEN")
+	out=$(printf 'url = "%s"\n' "$(esc "$url")" | http_cfg -w '\n%{http_code}')
+	code=$(printf '%s\n' "$out" | tail -n 1)
+	body=$(printf '%s\n' "$out" | sed '$d')
+	case "$code" in
+	2??)
+		if [ -n "$J_REGEX" ] && ! printf '%s' "$body" | grep -Eq "$J_REGEX"; then
+			RESULT=error RMSG="response did not match success pattern: $(printf '%s' "$body" | cut -c1-100)"
+		else
+			RESULT=ok RMSG="updated (HTTP $code)"
+		fi
+		;;
+	*) RESULT=error RMSG="HTTP $code ${body}" ;;
+	esac
+}
+
+############################ update job ############################
+
+run_job() {
+	local sec="$1"
+	local enabled provider family source iface dev ipurl interval force_hours insecure
+	local J_DOMAIN J_TOKEN J_USER J_PASS J_SERVER J_CFZONE J_CUSTOM J_REGEX
+	local ADDR FAM now next last_ip last_ts cache step retry msg
+
+	config_get_bool enabled "$sec" enabled 1
+	[ "$enabled" = 1 ] || return 0
+	[ -z "$ONLY" ] || [ "$ONLY" = "$sec" ] || return 0
+
+	config_get provider "$sec" provider dynv6
+	config_get family "$sec" family ipv6
+	config_get J_DOMAIN "$sec" domain
+	config_get J_TOKEN "$sec" token
+	config_get J_USER "$sec" username
+	config_get J_PASS "$sec" password
+	config_get J_SERVER "$sec" server
+	config_get J_CFZONE "$sec" cf_zone
+	config_get J_CUSTOM "$sec" custom_url
+	config_get J_REGEX "$sec" success_regex
+	config_get source "$sec" source auto
+	config_get iface "$sec" interface
+	config_get dev "$sec" device
+	config_get ipurl "$sec" ip_url
+	config_get interval "$sec" interval 5
+	config_get force_hours "$sec" force_hours 24
+	config_get_bool insecure "$sec" insecure 0
+
+	case "$interval" in "" | *[!0-9]* | 0) interval=5 ;; esac
+	step=$((interval * 60))
+	retry=$step
+	[ "$retry" -le 60 ] || retry=60
+
+	# is this job due? (scheduler mode only)
+	now=$(date +%s)
+	if [ "$DUE_CHECK" = 1 ] && [ "$FORCE" != 1 ] && [ -f "$STATE_DIR/$sec.next" ]; then
+		read -r next <"$STATE_DIR/$sec.next"
+		[ "$now" -ge "${next:-0}" ] || return 0
+	fi
+
+	case "$family" in
+	ipv4) FAM=4 ;;
+	ipv6) FAM=6 ;;
+	*)
+		fail "$sec" "invalid family '$family'"
+		sched "$sec" "$step"
+		return 1
+		;;
+	esac
+
+	# ---- validate configuration (values end up in URLs / curl configs) ----
+	msg=""
+	case "$J_DOMAIN" in "" | *[!A-Za-z0-9._-]*) msg="domain is empty or contains invalid characters" ;; esac
+	case "$provider" in
+	dynv6 | duckdns | cloudflare)
+		case "$J_TOKEN" in "" | *[!A-Za-z0-9._~-]*) msg="token is empty or contains invalid characters" ;; esac
+		;;
+	dyndns2)
+		[ -n "$J_USER" ] && [ -n "$J_PASS" ] || msg="username/password required"
+		case "$J_SERVER" in *[!A-Za-z0-9.:-]*) msg="invalid server name" ;; esac
+		;;
+	custom)
+		[ -n "$J_CUSTOM" ] || msg="custom update URL is empty"
+		;;
+	*) msg="unknown provider '$provider'" ;;
+	esac
+	case "$J_CFZONE" in *[!A-Za-z0-9._-]*) msg="invalid Cloudflare zone name" ;; esac
+	if [ -n "$msg" ]; then
+		fail "$sec" "$msg"
+		sched "$sec" "$step"
+		return 1
+	fi
+	case "$force_hours" in "" | *[!0-9]*) force_hours=24 ;; esac
+	KOPT=""
+	[ "$insecure" = 1 ] && KOPT="-k"
+
+	# ---- find the current address ----
+	ADDR=$(get_ip "$FAM" "$source" "$iface" "$dev" "$ipurl" "$insecure")
+	if [ -z "$ADDR" ]; then
+		fail "$sec" "cannot determine a public IPv$FAM address (source: $source)"
+		sched "$sec" "$retry"
+		return 1
+	fi
+
+	# ---- skip the API call when nothing changed ----
+	cache="$STATE_DIR/$sec.cache"
+	last_ip=""
+	last_ts=0
+	[ -f "$cache" ] && read -r last_ip last_ts <"$cache"
+	if [ "$FORCE" != 1 ] && [ "$ADDR" = "$last_ip" ]; then
+		if [ "$force_hours" = 0 ] || [ $((now - ${last_ts:-0})) -lt $((force_hours * 3600)) ]; then
+			set_status "$sec" unchanged "$ADDR" "IP unchanged, no update needed"
+			say "[$sec] IP unchanged ($ADDR)"
+			sched "$sec" "$step"
+			return 0
+		fi
+	fi
+
+	RESULT=error RMSG=""
+	"upd_$provider"
+
+	case "$RESULT" in
+	ok | unchanged)
+		echo "$ADDR $now" >"$cache"
+		set_status "$sec" "$RESULT" "$ADDR" "$RMSG"
+		log "[$sec] $provider $J_DOMAIN -> $ADDR ($RMSG)"
+		sched "$sec" "$step"
+		;;
+	*)
+		# never leak secrets into logs / status
+		msg=$(printf '%s' "$RMSG" | tr '\n' ' ' | tr -cd '[:print:]' | cut -c1-160)
+		for s in "$J_TOKEN" "$J_PASS"; do
+			[ -n "$s" ] && msg=$(subst "$msg" "$s" "***")
+		done
+		fail "$sec" "update failed: ${msg:-no response}" "$ADDR"
+		sched "$sec" "$retry"
+		return 1
+		;;
+	esac
+}
+
+do_run() {
+	FAILED=0
+	if ! lock; then
+		log "another multiddns instance is still running"
+		FAILED=1
+		return 1
+	fi
+	config_load "$CONFIG"
+	config_foreach run_job job
+	unlock
+	return "$FAILED"
+}
+
+############################ commands ############################
+
+cmd_run() {
+	FORCE=0
+	ONLY=""
+	DUE_CHECK=0
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--force | -f) FORCE=1 ;;
+		*) ONLY="$1" ;;
+		esac
+		shift
+	done
+	do_run
+}
+
+cmd_daemon() {
+	SLEEP_PID=""
+	TRIGGERED=0
+	mkdir -p "$STATE_DIR"
+	rm -f "$STATE_DIR"/*.next # config may have changed: everything is due
+	echo $$ >"$PID_FILE"
+	trap 'TRIGGERED=1; kill "$SLEEP_PID" 2>/dev/null' USR1
+	trap 'kill "$SLEEP_PID" 2>/dev/null; rm -f "$PID_FILE"; unlock; exit 0' TERM INT
+
+	while :; do
+		FORCE=0
+		ONLY=""
+		if [ "$TRIGGERED" = 1 ]; then DUE_CHECK=0; else DUE_CHECK=1; fi
+		TRIGGERED=0
+		do_run
+
+		sleep "$TICK" &
+		SLEEP_PID=$!
+		wait "$SLEEP_PID"
+		# woken by a hotplug trigger: debounce bursts of events
+		[ "$TRIGGERED" = 0 ] || sleep 5
+	done
+}
+
+cmd_trigger() {
+	daemon_running || return 0
+	kill -USR1 "$(cat "$PID_FILE")" 2>/dev/null
+	return 0
+}
+
+status_job() {
+	local sec="$1" enabled provider family domain interval ts res addr msg next
+	config_get_bool enabled "$sec" enabled 1
+	config_get provider "$sec" provider dynv6
+	config_get family "$sec" family ipv6
+	config_get domain "$sec" domain
+	config_get interval "$sec" interval 5
+	ts=0 res="" addr="" msg="" next=0
+	if [ -f "$STATE_DIR/$sec.status" ]; then
+		{
+			read -r ts
+			read -r res
+			read -r addr
+			read -r msg
+		} <"$STATE_DIR/$sec.status"
+	fi
+	[ -f "$STATE_DIR/$sec.next" ] && read -r next <"$STATE_DIR/$sec.next"
+	json_add_object ""
+	json_add_string section "$sec"
+	json_add_string provider "$provider"
+	json_add_string family "$family"
+	json_add_string domain "$domain"
+	json_add_boolean enabled "$enabled"
+	json_add_string interval "$interval"
+	json_add_int time "${ts:-0}"
+	json_add_int next "${next:-0}"
+	json_add_string result "$res"
+	json_add_string ip "$addr"
+	json_add_string message "$msg"
+	json_close_object
+}
+
+cmd_status() {
+	local running=0
+	daemon_running && running=1
+	config_load "$CONFIG"
+	json_init
+	json_add_boolean running "$running"
+	json_add_array jobs
+	config_foreach status_job job
+	json_close_array
+	json_dump
+}
+
+usage() {
+	echo "Usage: $0 {run [--force] [SECTION] | daemon | trigger | status}" >&2
+}
+
+mkdir -p "$STATE_DIR"
+case "$1" in
+run)
+	shift
+	cmd_run "$@"
+	;;
+daemon) cmd_daemon ;;
+trigger) cmd_trigger ;;
+status) cmd_status ;;
+*)
+	usage
+	exit 2
+	;;
+esac

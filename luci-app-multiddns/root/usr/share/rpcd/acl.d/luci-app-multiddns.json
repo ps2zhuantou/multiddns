@@ -1,0 +1,15 @@
+{
+	"luci-app-multiddns": {
+		"description": "Grant access to Multi DDNS",
+		"read": {
+			"file": {
+				"/usr/bin/multiddns": [ "exec" ],
+				"/sbin/logread": [ "exec" ]
+			},
+			"uci": [ "multiddns" ]
+		},
+		"write": {
+			"uci": [ "multiddns" ]
+		}
+	}
+}

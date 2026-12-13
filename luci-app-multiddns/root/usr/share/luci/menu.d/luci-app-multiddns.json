@@ -1,0 +1,14 @@
+{
+	"admin/services/multiddns": {
+		"title": "Multi DDNS",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "multiddns/config"
+		},
+		"depends": {
+			"acl": [ "luci-app-multiddns" ],
+			"uci": { "multiddns": true }
+		}
+	}
+}

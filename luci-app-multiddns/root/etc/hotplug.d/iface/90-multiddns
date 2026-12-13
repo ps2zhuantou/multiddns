@@ -1,0 +1,11 @@
+#!/bin/sh
+# Trigger an immediate DDNS check when an interface comes up or its addresses change.
+
+[ "$INTERFACE" = "loopback" ] && exit 0
+[ "$ACTION" = "ifup" ] || [ "$ACTION" = "ifupdate" ] || exit 0
+if [ "$ACTION" = "ifupdate" ] && [ -z "$IFUPDATE_ADDRESSES" ] && [ -z "$IFUPDATE_DATA" ]; then
+	exit 0
+fi
+
+/usr/bin/multiddns trigger >/dev/null 2>&1
+exit 0

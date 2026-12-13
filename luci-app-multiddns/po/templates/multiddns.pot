@@ -1,0 +1,192 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: \n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Custom URL"
+msgstr ""
+
+msgid "Disabled"
+msgstr ""
+
+msgid "Updated"
+msgstr ""
+
+msgid "Unchanged"
+msgstr ""
+
+msgid "Error"
+msgstr ""
+
+msgid "Not run yet"
+msgstr ""
+
+msgid "Job"
+msgstr ""
+
+msgid "Provider"
+msgstr ""
+
+msgid "Family"
+msgstr ""
+
+msgid "Domain"
+msgstr ""
+
+msgid "Result"
+msgstr ""
+
+msgid "IP address"
+msgstr ""
+
+msgid "Last check"
+msgstr ""
+
+msgid "Next check"
+msgstr ""
+
+msgid "Message"
+msgstr ""
+
+msgid "No jobs configured"
+msgstr ""
+
+msgid "Service status"
+msgstr ""
+
+msgid "Running"
+msgstr ""
+
+msgid "Stopped"
+msgstr ""
+
+msgid "Collecting data..."
+msgstr ""
+
+msgid "Update now"
+msgstr ""
+
+msgid "Multi DDNS"
+msgstr ""
+
+msgid "Update dynamic DNS records for several providers. Each job has its own provider, address family, IP source and update interval."
+msgstr ""
+
+msgid "Global Settings"
+msgstr ""
+
+msgid "Enable"
+msgstr ""
+
+msgid "Update Jobs"
+msgstr ""
+
+msgid "Add one job per hostname and address family. Save and apply after changes."
+msgstr ""
+
+msgid "Enabled"
+msgstr ""
+
+msgid "Which record to update: A (IPv4) or AAAA (IPv6)."
+msgstr ""
+
+msgid "Full hostname to update, for example myhost.dynv6.net, myhost.duckdns.org or home.example.com."
+msgstr ""
+
+msgid "IP source"
+msgstr ""
+
+msgid "WAN interface: read the address from a router interface. External service: ask a public \"what is my IP\" service. Automatic: WAN interface first, external service as fallback."
+msgstr ""
+
+msgid "Automatic"
+msgstr ""
+
+msgid "WAN interface"
+msgstr ""
+
+msgid "Network device"
+msgstr ""
+
+msgid "External service"
+msgstr ""
+
+msgid "Update interval (minutes)"
+msgstr ""
+
+msgid "How often the address is checked. The DNS provider is only contacted when the address changed."
+msgstr ""
+
+msgid "Token"
+msgstr ""
+
+msgid "API token of the provider. For Cloudflare use an API token with Zone:DNS:Edit permission."
+msgstr ""
+
+msgid "Cloudflare zone"
+msgstr ""
+
+msgid "Zone (root domain) of the record, for example example.com. Leave empty to use the last two labels of the domain."
+msgstr ""
+
+msgid "Username"
+msgstr ""
+
+msgid "Password"
+msgstr ""
+
+msgid "Server"
+msgstr ""
+
+msgid "DynDNS2 server. No-IP: dynupdate.no-ip.com, DynDNS: members.dyndns.org (default)."
+msgstr ""
+
+msgid "Update URL"
+msgstr ""
+
+msgid "Placeholders: [IP] [DOMAIN] [USERNAME] [PASSWORD] [TOKEN]. Values are inserted as is, so URL-encode special characters yourself."
+msgstr ""
+
+msgid "Success pattern"
+msgstr ""
+
+msgid "Optional regular expression the response must match. Without it any HTTP 2xx answer counts as success."
+msgstr ""
+
+msgid "Interface"
+msgstr ""
+
+msgid "Logical interface name, for example wan6 or wan. Defaults to wan6 (IPv6) or wan (IPv4)."
+msgstr ""
+
+msgid "Device"
+msgstr ""
+
+msgid "Physical device name, for example eth1 or pppoe-wan. Leave empty for any device."
+msgstr ""
+
+msgid "Service URL"
+msgstr ""
+
+msgid "Service that returns the public address as plain text. Leave empty to use the built-in list."
+msgstr ""
+
+msgid "Forced refresh (hours)"
+msgstr ""
+
+msgid "Contact the provider even if the address did not change after this many hours. 0 disables it."
+msgstr ""
+
+msgid "Skip certificate check"
+msgstr ""
+
+msgid "Do not verify HTTPS certificates. Not recommended."
+msgstr ""
+
+msgid "Status"
+msgstr ""
+
+msgid "Log"
+msgstr ""
+

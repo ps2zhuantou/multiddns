@@ -1,0 +1,192 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: zh_Hans\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+
+msgid "Custom URL"
+msgstr "自定义 URL"
+
+msgid "Disabled"
+msgstr "已禁用"
+
+msgid "Updated"
+msgstr "已更新"
+
+msgid "Unchanged"
+msgstr "未变化"
+
+msgid "Error"
+msgstr "错误"
+
+msgid "Not run yet"
+msgstr "尚未运行"
+
+msgid "Job"
+msgstr "任务"
+
+msgid "Provider"
+msgstr "服务商"
+
+msgid "Family"
+msgstr "协议族"
+
+msgid "Domain"
+msgstr "域名"
+
+msgid "Result"
+msgstr "结果"
+
+msgid "IP address"
+msgstr "IP 地址"
+
+msgid "Last check"
+msgstr "最后检查"
+
+msgid "Next check"
+msgstr "下次检查"
+
+msgid "Message"
+msgstr "信息"
+
+msgid "No jobs configured"
+msgstr "尚未配置任务"
+
+msgid "Service status"
+msgstr "服务状态"
+
+msgid "Running"
+msgstr "运行中"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Collecting data..."
+msgstr "正在收集数据..."
+
+msgid "Update now"
+msgstr "立即更新"
+
+msgid "Multi DDNS"
+msgstr "多服务商动态域名"
+
+msgid "Update dynamic DNS records for several providers. Each job has its own provider, address family, IP source and update interval."
+msgstr "支持多个服务商的动态域名更新。每个任务都有独立的服务商、地址类型、IP 来源和更新频率。"
+
+msgid "Global Settings"
+msgstr "全局设置"
+
+msgid "Enable"
+msgstr "启用"
+
+msgid "Update Jobs"
+msgstr "更新任务"
+
+msgid "Add one job per hostname and address family. Save and apply after changes."
+msgstr "每个主机名与每种地址类型各添加一个任务。修改后请保存并应用。"
+
+msgid "Enabled"
+msgstr "启用"
+
+msgid "Which record to update: A (IPv4) or AAAA (IPv6)."
+msgstr "要更新的记录：A（IPv4）或 AAAA（IPv6）。"
+
+msgid "Full hostname to update, for example myhost.dynv6.net, myhost.duckdns.org or home.example.com."
+msgstr "要更新的完整主机名，例如 myhost.dynv6.net、myhost.duckdns.org 或 home.example.com。"
+
+msgid "IP source"
+msgstr "IP 来源"
+
+msgid "WAN interface: read the address from a router interface. External service: ask a public \"what is my IP\" service. Automatic: WAN interface first, external service as fallback."
+msgstr "WAN 接口：从路由器接口读取地址。外部服务：向公网“查询我的 IP”服务获取。自动：优先 WAN 接口，失败时回退到外部服务。"
+
+msgid "Automatic"
+msgstr "自动"
+
+msgid "WAN interface"
+msgstr "WAN 接口"
+
+msgid "Network device"
+msgstr "网络设备"
+
+msgid "External service"
+msgstr "外部服务"
+
+msgid "Update interval (minutes)"
+msgstr "更新频率（分钟）"
+
+msgid "How often the address is checked. The DNS provider is only contacted when the address changed."
+msgstr "检测地址的频率。仅当地址变化时才会请求 DNS 服务商。"
+
+msgid "Token"
+msgstr "Token"
+
+msgid "API token of the provider. For Cloudflare use an API token with Zone:DNS:Edit permission."
+msgstr "服务商的 API Token。Cloudflare 请使用具有 Zone:DNS:Edit 权限的 API Token。"
+
+msgid "Cloudflare zone"
+msgstr "Cloudflare 区域"
+
+msgid "Zone (root domain) of the record, for example example.com. Leave empty to use the last two labels of the domain."
+msgstr "记录所属的 Zone（根域名），例如 example.com。留空则取域名最后两段。"
+
+msgid "Username"
+msgstr "用户名"
+
+msgid "Password"
+msgstr "密码"
+
+msgid "Server"
+msgstr "服务器"
+
+msgid "DynDNS2 server. No-IP: dynupdate.no-ip.com, DynDNS: members.dyndns.org (default)."
+msgstr "DynDNS2 服务器。No-IP：dynupdate.no-ip.com，DynDNS：members.dyndns.org（默认）。"
+
+msgid "Update URL"
+msgstr "更新 URL"
+
+msgid "Placeholders: [IP] [DOMAIN] [USERNAME] [PASSWORD] [TOKEN]. Values are inserted as is, so URL-encode special characters yourself."
+msgstr "占位符：[IP] [DOMAIN] [USERNAME] [PASSWORD] [TOKEN]。值会原样插入，特殊字符请自行做 URL 编码。"
+
+msgid "Success pattern"
+msgstr "成功匹配规则"
+
+msgid "Optional regular expression the response must match. Without it any HTTP 2xx answer counts as success."
+msgstr "可选的正则表达式，响应必须匹配。留空则任何 HTTP 2xx 都视为成功。"
+
+msgid "Interface"
+msgstr "接口"
+
+msgid "Logical interface name, for example wan6 or wan. Defaults to wan6 (IPv6) or wan (IPv4)."
+msgstr "逻辑接口名称，例如 wan6 或 wan。默认 IPv6 用 wan6，IPv4 用 wan。"
+
+msgid "Device"
+msgstr "设备"
+
+msgid "Physical device name, for example eth1 or pppoe-wan. Leave empty for any device."
+msgstr "物理设备名称，例如 eth1 或 pppoe-wan。留空表示任意设备。"
+
+msgid "Service URL"
+msgstr "服务 URL"
+
+msgid "Service that returns the public address as plain text. Leave empty to use the built-in list."
+msgstr "以纯文本返回公网地址的服务。留空则使用内置列表。"
+
+msgid "Forced refresh (hours)"
+msgstr "强制刷新（小时）"
+
+msgid "Contact the provider even if the address did not change after this many hours. 0 disables it."
+msgstr "即使地址未变化，超过该小时数后也会重新联系服务商。0 表示禁用。"
+
+msgid "Skip certificate check"
+msgstr "跳过证书校验"
+
+msgid "Do not verify HTTPS certificates. Not recommended."
+msgstr "不校验 HTTPS 证书，不推荐。"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Log"
+msgstr "日志"
+
