@@ -1,4 +1,4 @@
-name: Build OpenWrt 25.12 (apk)
+name: Build luci-app-multiddns
 
 on:
   push:
@@ -18,8 +18,21 @@ permissions:
 
 jobs:
   build:
-    name: Build OpenWrt 25.12 (apk)
+    name: OpenWrt ${{ matrix.release }} (${{ matrix.ext }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # luci-app-multiddns is architecture independent (PKGARCH=all),
+          # so one SDK per release is enough.
+          - release: "24.10"
+            sdk: x86_64-openwrt-24.10
+            ext: ipk
+          - release: "25.12"
+            sdk: x86_64-openwrt-25.12
+            ext: apk
+
     steps:
       - uses: actions/checkout@v6
 
@@ -39,8 +52,7 @@ jobs:
       - name: Build with OpenWrt SDK
         uses: openwrt/gh-action-sdk@main
         env:
-          # luci-app-multiddns is architecture independent (PKGARCH=all)
-          ARCH: x86_64-openwrt-25.12
+          ARCH: ${{ matrix.sdk }}
           FEEDNAME: multiddns
           NO_REFRESH_CHECK: true
           NO_SHFMT_CHECK: true
@@ -52,37 +64,34 @@ jobs:
           find bin -type f \( -name 'luci-app-multiddns*' -o -name 'luci-i18n-multiddns*' \) \
                \( -name '*.ipk' -o -name '*.apk' \) | while read -r f; do
             b=$(basename "$f")
-            cp -v "$f" "out/${b%.*}_openwrt-25.12.${b##*.}"
+            cp -v "$f" "out/${b%.*}_openwrt-${{ matrix.release }}.${b##*.}"
           done
           ls -l out
           test -n "$(ls out)"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: luci-app-multiddns-openwrt-25.12
+          name: luci-app-multiddns-openwrt-${{ matrix.release }}
           path: out/*
 
   release:
-    name: Publish release (25.12)
+    name: Publish release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: luci-app-multiddns-openwrt-25.12
           path: dist
-      - name: Create or update release
+          merge-multiple: true
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
         run: |
           ls -l dist
-          # The other OpenWrt workflow may publish the same tag; whoever is second just uploads.
-          gh release create "$TAG" dist/* \
+          gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "$TAG" \
+            --title "$GITHUB_REF_NAME" \
             --generate-notes \
-          || gh release upload "$TAG" dist/* \
+          || gh release upload "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" --clobber
