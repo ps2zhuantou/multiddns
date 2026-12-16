@@ -17,7 +17,7 @@ STATE_DIR=/var/run/multiddns
 LOCK_DIR=$STATE_DIR/lock
 PID_FILE=$STATE_DIR/daemon.pid
 UA="luci-app-multiddns/2.0"
-DEFAULT_V4_URLS="https://ip.3322.net https://api.ipify.org https://ipv4.icanhazip.com"
+DEFAULT_V4_URLS="https://ip.3322.net http://myip.ipip.net/s http://cip.cc"
 DEFAULT_V6_URLS="https://api6.ipify.org https://ipv6.icanhazip.com"
 TICK=30
 
@@ -130,13 +130,21 @@ ip_from_dev() {
 }
 
 # $1 family(4|6) $2 insecure(0|1) $3.. urls
+# The address is extracted from the response with a regex, so services that answer
+# with extra text (e.g. cip.cc) work too. A curl-like User-Agent is used because
+# some of them only return plain text to curl.
 ip_from_urls() {
-	local fam="$1" ins="$2" u r kopt=""
+	local fam="$1" ins="$2" u r kopt="" re
 	shift 2
 	[ "$ins" = 1 ] && kopt="-k"
+	if [ "$fam" = 6 ]; then
+		re='([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}'
+	else
+		re='([0-9]{1,3}\.){3}[0-9]{1,3}'
+	fi
 	for u in "$@"; do
 		r=$(curl $kopt "-$fam" -s -m 15 --connect-timeout 8 --retry 2 --retry-delay 2 \
-			-A "$UA" -- "$u" 2>/dev/null | head -n 1 | tr -d ' \t\r\n')
+			-A "curl/8.4.0" -- "$u" 2>/dev/null | grep -Eo "$re" | head -n 1)
 		if [ "$fam" = 6 ]; then
 			is_global_ipv6 "$r" || continue
 		else
