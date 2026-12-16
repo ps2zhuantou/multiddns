@@ -41,8 +41,8 @@ multiddns status          # JSON 状态
 
 ## GitHub Actions 编译
 
-把本目录全部内容推到仓库（保持 `.github/workflows/build.yml`），push 或手动触发即可，
-产物在 Artifacts；打 `v*` tag 会自动发布 Release。软件包与架构无关，每个版本编一次即可。
+把本目录全部内容推到仓库（保持 `.github/workflows/build.yml`），在 Actions 页面手动运行（Run workflow）即可，
+产物在 Artifacts；运行时填写 release_tag（如 v2.0.0）会同时发布 Release。软件包与架构无关，每个版本编一次即可。
 若 SDK 标签 `x86_64-openwrt-24.10` / `x86_64-openwrt-25.12` 不可用，改为 `x86_64-24.10.0` / `x86_64-25.12.0` 之类。
 
 ## 注意
