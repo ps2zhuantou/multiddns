@@ -1,0 +1,38 @@
+name: Fix script permissions
+
+# 手动触发：Actions -> Fix script permissions -> Run workflow
+# 作用：把脚本的执行位(100755)提交回仓库，只需运行一次
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  chmod:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set executable bits in git
+        run: |
+          for f in \
+            luci-app-multiddns/root/usr/bin/multiddns \
+            luci-app-multiddns/root/etc/init.d/multiddns \
+            luci-app-multiddns/root/etc/hotplug.d/iface/90-multiddns
+          do
+            test -f "$f" || { echo "missing: $f"; exit 1; }
+            git update-index --chmod=+x "$f"
+          done
+          git ls-files -s luci-app-multiddns/root | grep -E "bin/|init.d|hotplug"
+
+      - name: Commit and push
+        run: |
+          if git diff --cached --quiet; then
+            echo "Executable bits already set, nothing to commit."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "fix: set executable bits for scripts"
+            git push
+          fi
